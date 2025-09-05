@@ -1,0 +1,19 @@
+[project]
+name = "llm-inference-on-heterogeneous-clusters"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy",
+    "vllm==0.8.5",
+    "transformers",
+    "datasets",
+    "scipy",
+    "pandas",
+    "httpx",
+    "accelerate"
+]
+[[tool.uv.index]]
+url = "https://pypi.tuna.tsinghua.edu.cn/simple"
+default = true # 将此源设置成默认源，uv 将不再使用 PyPI
