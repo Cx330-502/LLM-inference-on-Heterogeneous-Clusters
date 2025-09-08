@@ -912,7 +912,9 @@ dependencies = [
     { name = "httpx" },
     { name = "numpy" },
     { name = "pandas" },
+    { name = "requests" },
     { name = "scipy" },
+    { name = "tqdm" },
     { name = "transformers" },
     { name = "vllm" },
 ]
@@ -924,9 +926,11 @@ requires-dist = [
     { name = "httpx" },
     { name = "numpy" },
     { name = "pandas" },
+    { name = "requests" },
     { name = "scipy" },
+    { name = "tqdm" },
     { name = "transformers" },
-    { name = "vllm", specifier = "==0.8.5" },
+    { name = "vllm" },
 ]
 
 [[package]]
