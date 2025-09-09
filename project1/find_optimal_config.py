@@ -61,6 +61,8 @@ class OptimalConfigFinder:
         self.model_config = AutoConfig.from_pretrained(args.model_id)
         self.prompts = self._load_and_prepare_dataset()
 
+        self.model_properties = []
+
     def _load_and_prepare_dataset(self) -> List[str]:
         """加载并准备数据集."""
         logging.info(f"正在加载数据集 {self.args.dataset_id}...")
@@ -84,13 +86,6 @@ class OptimalConfigFinder:
         logging.info(f"数据集加载完成，共 {len(prompts)} 条 prompts。")
         return prompts
 
-    def _get_model_properties(self) -> Tuple[int, int, int]:
-        """获取模型的关键属性."""
-        num_layers = getattr(self.model_config, 'num_hidden_layers')
-        hidden_size = getattr(self.model_config, 'hidden_size')
-        num_params = sum(p.numel() for p in LLM(model=self.args.model_id,dtype='float16',enable_chunked_prefill=False).llm_engine.model_executor.driver_worker.model_runner.model.parameters())
-        return num_layers, hidden_size, num_params
-
     def profile_and_fit(self, tp_size: int) -> Dict[str, float]:
         """
         针对给定的张量并行度(tp_size)进行性能剖析和参数拟合.
@@ -110,6 +105,18 @@ class OptimalConfigFinder:
         except Exception as e:
             logging.error(f"初始化 vLLM (TP={tp_size}) 失败: {e}")
             return None
+
+        # --- 所有需要的静态信息 ---
+        worker = llm.llm_engine.model_executor.driver_worker
+        model_runner = worker.model_runner
+        
+        num_params = sum(p.numel() for p in model_runner.model.parameters())
+        num_params *= tp_size # 总参数量
+        num_layers = getattr(self.model_config, 'num_hidden_layers')
+        hidden_size = getattr(self.model_config, 'hidden_size')
+        
+        self.model_properties = [num_params, num_layers, hidden_size]
+        print(f"模型参数数量: {num_params}, 层数: {num_layers}, 隐藏层大小: {hidden_size}")
 
         # 2. 收集性能数据
         profiling_data = {'prefill': [], 'decode': []}
@@ -204,7 +211,7 @@ class OptimalConfigFinder:
 
         # 2. 计算可用 KV 缓存 (公式 1, 2)
         BYTES_PER_PARAM = 2 # FP16
-        num_layers, hidden_size, num_params = self._get_model_properties()
+        num_params, num_layers, hidden_size = self.model_properties
         
         total_gpu_mem_bytes = self.args.gpu_mem_gb * (1024**3)
         usable_mem_per_gpu = total_gpu_mem_bytes * self.args.gpu_mem_utilization
@@ -335,7 +342,7 @@ class OptimalConfigFinder:
         # --- 3. 准备并将当前结果写入CSV ---
         current_result = {
             "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "model_id": self.args.model_id.split('/')[-2], # 记录更有意义的模型名
+            "model_id": self.args.model_id, # 记录更有意义的模型名
             "tp_config": tp,
             "system_throughput": throughput,
             "num_gpus_total": self.args.num_gpus_total,
@@ -362,8 +369,15 @@ class OptimalConfigFinder:
                         all_results.append(row)
                     except (ValueError, KeyError):
                         continue # 跳过格式错误的行
-                
-        best_run = max(all_results, key=lambda x: x['system_throughput']) if all_results else None
+        
+        
+        relevant_results = [
+            r for r in all_results 
+            if r.get('model_id') == current_result['model_id'] and \
+            r.get('gpu_model') == current_result['gpu_model']
+        ]
+        
+        best_run = max(relevant_results, key=lambda x: x['system_throughput']) if relevant_results else None
         
         # --- 5. 格式化并打印包含硬件信息的最终报告 ---
         print("\n" + "="*60)
@@ -422,6 +436,9 @@ if __name__ == "__main__":
     parser.add_argument("--gpu_mem_gb", type=int, default=32, help="单个GPU的显存大小(GB)")
     parser.add_argument("--gpu_mem_utilization", type=float, default=0.9, help="vLLM的GPU内存使用率")
     parser.add_argument("--engine_reserved_mem_gb", type=float, default=2.0, help="引擎为CUDA graph等保留的内存(GB)")
+
+    np.random.seed(42)
+    torch.manual_seed(42)
 
     args = parser.parse_args()
     
